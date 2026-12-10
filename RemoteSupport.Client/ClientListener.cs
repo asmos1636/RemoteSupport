@@ -27,6 +27,7 @@ public sealed class ConsentRequestEventArgs : EventArgs
 public sealed class ClientListener
 {
     private readonly AppConfig _config;
+    private readonly Control _uiDispatcher;
     private readonly X509CertificateProvider _certProvider;
     private TcpListener? _tcpListener;
     private CancellationTokenSource? _cts;
@@ -36,9 +37,10 @@ public sealed class ClientListener
     public event EventHandler<SessionInfoEventArgs>? SessionEnded;
     public event EventHandler<ConsentRequestEventArgs>? ConsentRequested;
 
-    public ClientListener(AppConfig config)
+    public ClientListener(AppConfig config, Control uiDispatcher)
     {
         _config = config;
+        _uiDispatcher = uiDispatcher;
         _certProvider = new X509CertificateProvider(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 "RemoteSupport", "client.pfx"));
@@ -165,9 +167,10 @@ public sealed class ClientListener
             logEntry.EndedUtc = DateTime.UtcNow;
             SessionLogger.Append(logEntry); // пишем и финальную запись с временем окончания
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Любая сетевая ошибка просто завершает сессию — без скрытого повторного подключения втихую.
+            // Keep the tray UI responsive, but retain the reason for failed handshakes/sessions.
+            WriteDiagnostic("Connection from " + remoteAddress + " failed at " + DateTime.Now.ToString("O") + ": " + ex);
         }
         finally
         {
@@ -178,23 +181,38 @@ public sealed class ClientListener
         }
     }
 
-    private static bool ShowConsentOnUiThread(ConsentRequestEventArgs args)
+    private bool ShowConsentOnUiThread(ConsentRequestEventArgs args)
     {
-        bool result = false;
-        if (Application.OpenForms.Count > 0)
-        {
-            Application.OpenForms[0]!.Invoke(() =>
-            {
-                using var form = new ConsentForm(args.AdminLogin, args.AdminMachine, args.RemoteAddress);
-                result = form.ShowDialog() == DialogResult.OK;
-            });
-        }
-        else
+        if (_uiDispatcher.IsDisposed || !_uiDispatcher.IsHandleCreated)
+            return false;
+
+        bool ShowDialogOnUiThread()
         {
             using var form = new ConsentForm(args.AdminLogin, args.AdminMachine, args.RemoteAddress);
-            result = form.ShowDialog() == DialogResult.OK;
+            return form.ShowDialog() == DialogResult.OK;
         }
-        return result;
+
+        // Socket continuations run on a thread-pool thread; WinForms dialogs must
+        // be created and shown on the application's STA thread.
+        return _uiDispatcher.InvokeRequired
+            ? (bool)_uiDispatcher.Invoke(new Func<bool>(ShowDialogOnUiThread))
+            : ShowDialogOnUiThread();
+    }
+
+    private static void WriteDiagnostic(string message)
+    {
+        try
+        {
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "RemoteSupport");
+            Directory.CreateDirectory(directory);
+            File.AppendAllText(Path.Combine(directory, "client-errors.log"), message + Environment.NewLine);
+        }
+        catch
+        {
+            // Diagnostics must never interrupt connection cleanup.
+        }
     }
 
     private async Task RunSessionLoopAsync(PacketStream stream, CancellationToken ct)
