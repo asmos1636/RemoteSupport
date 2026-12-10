@@ -171,10 +171,8 @@ public sealed class MainForm : Form
 
     private void ShowDirectory()
     {
-        var panel = EmptyState("Структура Active Directory",
-            $"Настроенный домен: {_domainName}\nГруппа администраторов: {_adminGroup}",
-            "Следующий этап: безопасное чтение дерева домена и OU по LDAP с учётной записью текущего пользователя Windows. Никакие пароли домена не хранятся в приложении.");
-        SetPage("Active Directory", "Дерево домена, подразделений и групп", panel);
+        var browser = new DirectoryBrowserControl(_domainName);
+        SetPage("Active Directory", "Дерево домена, подразделений и компьютеров · режим чтения", browser);
     }
 
     private void ShowSessions()
