@@ -15,6 +15,7 @@ public sealed class TrayAppContext : ApplicationContext
     private readonly AppConfig _config;
     private readonly ClientListener _listener;
     private readonly ToolStripMenuItem _statusMenuItem;
+    private readonly Control _uiDispatcher;
 
     public TrayAppContext()
     {
@@ -39,7 +40,12 @@ public sealed class TrayAppContext : ApplicationContext
             ContextMenuStrip = menu,
         };
 
-        _listener = new ClientListener(_config);
+        // Keep a WinForms handle on the application (STA) thread even though the
+        // client normally has no visible forms. Network callbacks must marshal UI here.
+        _uiDispatcher = new Control();
+        _ = _uiDispatcher.Handle;
+
+        _listener = new ClientListener(_config, _uiDispatcher);
         _listener.SessionStarted += OnSessionStarted;
         _listener.SessionEnded += OnSessionEnded;
         _listener.ConsentRequested += OnConsentRequested;
@@ -98,6 +104,7 @@ public sealed class TrayAppContext : ApplicationContext
     {
         _listener.Stop();
         _trayIcon.Visible = false;
+        _uiDispatcher.Dispose();
         Application.Exit();
     }
 }
