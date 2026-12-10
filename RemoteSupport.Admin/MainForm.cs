@@ -323,6 +323,14 @@ public sealed class MainForm : Form
             if (status != null) status.Text = "Резервная копия создана. Запускаем установщик…";
             GitHubUpdater.StartInstallerAndExit(installerPath);
         }
+        catch (NoPublishedReleaseException ex)
+        {
+            _updateSettings.NextCheckUtc = DateTime.UtcNow.AddDays(Math.Max(1, _updateSettings.CheckIntervalDays));
+            UpdateSettingsStore.Save(_updateSettings);
+            if (status != null) status.Text = ex.Message;
+            if (!automatic)
+                MessageBox.Show(this, ex.Message + "\n\nСоздайте первый тег версии (например, v1.0.1) и отправьте его в GitHub. После успешной сборки Release появится автоматически.", "Обновления пока не опубликованы", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
         catch (OperationCanceledException)
         {
             if (status != null) status.Text = "Загрузка обновления отменена.";
