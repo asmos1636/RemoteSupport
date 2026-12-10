@@ -1,5 +1,5 @@
 #define AppName "RemoteSupport Admin"
-#define AppVersion "1.0.0"
+#define AppVersion GetEnv("APP_VERSION")
 #define AppExeName "RemoteSupport.Admin.exe"
 #define PublishDir "..\\artifacts\\Admin"
 
