@@ -296,6 +296,7 @@ public sealed class MainForm : Form
             if (prompt == DialogResult.No)
             {
                 _updateSettings.RemindAfterUtc = DateTime.UtcNow.AddDays(1);
+                _updateSettings.NextCheckUtc = _updateSettings.RemindAfterUtc;
                 UpdateSettingsStore.Save(_updateSettings);
                 if (status != null) status.Text = $"Установка версии {result.LatestVersion} отложена до завтра.";
                 return;
@@ -328,6 +329,8 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            _updateSettings.NextCheckUtc = DateTime.UtcNow.AddDays(Math.Max(1, _updateSettings.CheckIntervalDays));
+            UpdateSettingsStore.Save(_updateSettings);
             if (status != null) status.Text = "Не удалось выполнить проверку или установку обновления.";
             MessageBox.Show(this, ex.Message, "Обновление RemoteSupport", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
