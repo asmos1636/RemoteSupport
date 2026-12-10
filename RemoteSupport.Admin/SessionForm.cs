@@ -10,12 +10,15 @@ public sealed class SessionForm : Form
     private readonly TextBox _chatInput;
     private readonly CancellationTokenSource _cts = new();
     private Size _remoteScreenSize = new(1920, 1080); // уточняется первым полученным кадром
+    private readonly SplitContainer _split;
+    private bool _receiveStarted;
 
     public SessionForm(PacketStream stream, string hostLabel)
     {
         _stream = stream;
 
         Text = $"Сессия — {hostLabel}";
+        MinimumSize = new Size(900, 600);
         WindowState = FormWindowState.Maximized;
         FormClosing += (_, _) => { _cts.Cancel(); _stream.Dispose(); };
 
@@ -30,16 +33,38 @@ public sealed class SessionForm : Form
 
         var sidePanel = BuildSidePanel();
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 1100 };
-        split.Panel1.Controls.Add(_screenBox);
-        split.Panel2.Controls.Add(sidePanel);
-
-        Controls.Add(split);
+        // Set the splitter only after WinForms has assigned the real window size.
+        _split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 6 };
+        _split.SizeChanged += (_, _) => ConfigureSplitter();
+        _split.HandleCreated += (_, _) => ConfigureSplitter();
+        _split.Panel1.Controls.Add(_screenBox);
+        _split.Panel2.Controls.Add(sidePanel);
+        Controls.Add(_split);
+        Shown += (_, _) =>
+        {
+            if (_receiveStarted) return;
+            _receiveStarted = true;
+            _ = ReceiveLoopAsync(_cts.Token);
+        };
 
         _chatLog = (TextBox)sidePanel.Controls.Find("chatLog", true)[0];
         _chatInput = (TextBox)sidePanel.Controls.Find("chatInput", true)[0];
 
-        _ = ReceiveLoopAsync(_cts.Token);
+    }
+
+    private void ConfigureSplitter()
+    {
+        if (_split.ClientSize.Width < 600)
+        {
+            _split.Panel1MinSize = 25;
+            _split.Panel2MinSize = 25;
+            _split.SplitterDistance = Math.Max(25, (_split.ClientSize.Width - _split.SplitterWidth) / 2);
+            return;
+        }
+        _split.Panel1MinSize = 320;
+        _split.Panel2MinSize = 260;
+        var maximum = _split.ClientSize.Width - _split.SplitterWidth - _split.Panel2MinSize;
+        _split.SplitterDistance = Math.Clamp((int)(_split.ClientSize.Width * 0.76), _split.Panel1MinSize, maximum);
     }
 
     private Control BuildSidePanel()
