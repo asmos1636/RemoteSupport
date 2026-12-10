@@ -8,6 +8,11 @@ using System.Text.Json;
 
 namespace RemoteSupport.Admin;
 
+public sealed class NoPublishedReleaseException : Exception
+{
+    public NoPublishedReleaseException() : base("В репозитории ещё нет опубликованных релизов. Проверка обновлений станет доступна после публикации первого релиза.") { }
+}
+
 public sealed record UpdateCheckResult(Version CurrentVersion, Version LatestVersion, string ReleaseUrl,
     string InstallerUrl, string ChecksumUrl)
 {
@@ -42,6 +47,8 @@ public sealed class GitHubUpdater
         using var response = await Http.GetAsync(
             $"https://api.github.com/repos/{Owner}/{Repository}/releases/latest",
             HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new NoPublishedReleaseException();
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
