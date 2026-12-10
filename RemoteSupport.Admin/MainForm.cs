@@ -174,7 +174,7 @@ public sealed class MainForm : Form
 
     private void ShowDirectory()
     {
-        var browser = new DirectoryBrowserControl(_domainName);
+        var browser = new DirectoryBrowserControl(_domainName, ConnectToHost);
         SetPage("Active Directory", "Дерево домена, подразделений и компьютеров · режим чтения", browser);
     }
 
@@ -400,9 +400,11 @@ public sealed class MainForm : Form
         };
     }
 
-    private void OpenConnectForm()
+    private void OpenConnectForm() => ConnectToHost(null);
+
+    private void ConnectToHost(string? host)
     {
-        using var form = new ConnectForm();
+        using var form = new ConnectForm(host);
         form.ShowDialog(this);
     }
 }
