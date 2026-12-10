@@ -1,85 +1,102 @@
 using System.DirectoryServices.AccountManagement;
-using System.Security.Principal;
+using System.Runtime.InteropServices;
 
 namespace RemoteSupport.Client;
 
 /// <summary>
-/// Checks whether the claimed domain account belongs to the configured AD group.
-/// IMPORTANT: this is an authorization lookup only. The current wire protocol
-/// carries a claimed login string; it does not cryptographically bind that string
-/// to the TLS peer. Do not treat this check alone as production authentication.
+/// Resolves the account and allowed group in the domain configured on the client.
+/// The login sent over the current protocol is still a claimed identity, not
+/// cryptographically authenticated; use Negotiate/Kerberos before production.
 /// </summary>
 internal static class DomainAuthorizer
 {
     public static bool IsMemberOfAllowedGroup(string adminLogin, string allowedGroup)
+        => GetAuthorizationFailureReason(adminLogin, allowedGroup) is null;
+
+    public static string? GetAuthorizationFailureReason(string adminLogin, string allowedGroup)
     {
-        if (string.IsNullOrWhiteSpace(adminLogin) || string.IsNullOrWhiteSpace(allowedGroup))
-            return false;
+        if (string.IsNullOrWhiteSpace(adminLogin))
+            return "Не указан логин администратора.";
+        if (string.IsNullOrWhiteSpace(allowedGroup))
+            return "На клиенте не настроена разрешённая AD-группа.";
 
         try
         {
-            var (domain, userName) = ParseAccount(adminLogin);
-            if (string.IsNullOrWhiteSpace(userName))
-                return false;
+            var userName = ExtractUserName(adminLogin);
+            var (domain, groupName) = ParseConfiguredGroup(allowedGroup);
+            if (string.IsNullOrWhiteSpace(userName) || string.IsNullOrWhiteSpace(domain) ||
+                string.IsNullOrWhiteSpace(groupName))
+                return "Некорректно настроены домен, группа или логин администратора.";
 
-            using var context = string.IsNullOrWhiteSpace(domain)
-                ? new PrincipalContext(ContextType.Domain)
-                : new PrincipalContext(ContextType.Domain, domain);
+            using var context = new PrincipalContext(ContextType.Domain, domain);
 
-            using var group = GroupPrincipal.FindByIdentity(context, IdentityType.SamAccountName, ExtractGroupName(allowedGroup))
-                ?? GroupPrincipal.FindByIdentity(context, IdentityType.Name, ExtractGroupName(allowedGroup));
-            // Active Directory groups do not expose an Enabled property.
+            using var group = GroupPrincipal.FindByIdentity(context, IdentityType.SamAccountName, groupName)
+                ?? GroupPrincipal.FindByIdentity(context, IdentityType.Name, groupName);
             if (group is null)
-                return false;
+                return $"Группа '{groupName}' не найдена в домене '{domain}'.";
 
             using var user = UserPrincipal.FindByIdentity(context, IdentityType.SamAccountName, userName);
-            if (user is null || !user.Enabled.GetValueOrDefault(false))
-                return false;
+            if (user is null)
+                return $"Пользователь '{userName}' не найден в домене '{domain}'.";
+            if (!user.Enabled.GetValueOrDefault(false))
+                return $"Учётная запись '{userName}' отключена.";
 
-            // GetMembers(true) resolves nested group membership.
-            return group.GetMembers(recursive: true).Any(member =>
-                member.Sid is not null && user.Sid is not null && member.Sid.Equals(user.Sid));
+            var userSid = user.Sid;
+            if (userSid is null)
+                return $"Не удалось получить SID пользователя '{userName}'.";
+
+            // Recursive enumeration includes users in nested security groups.
+            var isMember = group.GetMembers(recursive: true).Any(member =>
+                member.Sid is not null && member.Sid.Equals(userSid));
+
+            return isMember
+                ? null
+                : $"Пользователь '{userName}' не найден среди участников группы '{groupName}' (включая вложенные группы).";
         }
-        catch (PrincipalServerDownException)
+        catch (PrincipalServerDownException ex)
         {
-            return false; // fail closed if a domain controller cannot be reached
+            return "Контроллер домена '" + ExtractDomain(allowedGroup) + "' недоступен: " + ex.Message;
         }
-        catch (PrincipalOperationException)
+        catch (PrincipalOperationException ex)
         {
-            return false;
+            return "Ошибка запроса к Active Directory: " + ex.Message;
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return false;
+            return "Недостаточно прав для чтения Active Directory: " + ex.Message;
         }
-        catch (System.Runtime.InteropServices.COMException)
+        catch (COMException ex)
         {
-            return false;
+            return "Ошибка службы каталогов Windows: " + ex.Message;
+        }
+        catch (Exception ex)
+        {
+            return "Ошибка проверки членства в AD: " + ex.Message;
         }
     }
 
-    private static (string? Domain, string UserName) ParseAccount(string login)
+    private static string ExtractUserName(string login)
     {
         var value = login.Trim();
         if (value.Contains('\\'))
-        {
-            var parts = value.Split('\\', 2);
-            return (parts[0], parts[1]);
-        }
-
+            return value.Split('\\', 2)[1].Trim();
         if (value.Contains('@'))
-        {
-            var parts = value.Split('@', 2);
-            return (parts[1], parts[0]);
-        }
-
-        return (null, value);
+            return value.Split('@', 2)[0].Trim();
+        return value;
     }
 
-    private static string ExtractGroupName(string group)
+    private static (string Domain, string GroupName) ParseConfiguredGroup(string group)
     {
         var value = group.Trim();
         var slash = value.LastIndexOf('\\');
-        return slash >= 0 ? value[(slash + 1)..] : value;
+        if (slash >= 0)
+            return (value[..slash].Trim(), value[(slash + 1)..].Trim());
+        return (string.Empty, value);
+    }
+
+    private static string ExtractDomain(string group)
+    {
+        var (domain, _) = ParseConfiguredGroup(group);
+        return domain;
     }
 }
