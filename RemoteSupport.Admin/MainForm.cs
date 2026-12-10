@@ -193,16 +193,74 @@ public sealed class MainForm : Form
 
     private void ShowSettings()
     {
-        var panel = new Panel { BackColor = Bg, Padding = new Padding(0, 0, 0, 10) };
-        var card = new Panel { Dock = DockStyle.Top, Height = 240, BackColor = Surface, Padding = new Padding(22) };
-        card.Controls.Add(MakeLabel("Параметры домена", 13F, TextMain, true, 22, 20));
-        card.Controls.Add(MakeLabel("Домен Active Directory", 9F, TextMuted, false, 22, 68));
-        card.Controls.Add(MakeLabel(_domainName, 11F, TextMain, true, 22, 91));
-        card.Controls.Add(MakeLabel("Разрешённая группа администраторов", 9F, TextMuted, false, 22, 132));
-        card.Controls.Add(MakeLabel(_adminGroup, 11F, TextMain, true, 22, 155));
-        card.Controls.Add(MakeLabel("Настройки отображаются как профиль проекта. Проверка членства и сохранение конфигурации будут реализованы отдельно.", 9F, TextMuted, false, 22, 198));
-        panel.Controls.Add(card);
-        SetPage("Настройки", "Параметры подключения и политики доступа", panel);
+        var panel = new Panel { BackColor = Bg, Padding = new Padding(0, 0, 0, 10), AutoScroll = true };
+        var domainCard = new Panel { Dock = DockStyle.Top, Height = 240, BackColor = Surface, Padding = new Padding(22) };
+        domainCard.Controls.Add(MakeLabel("Параметры домена", 13F, TextMain, true, 22, 20));
+        domainCard.Controls.Add(MakeLabel("Домен Active Directory", 9F, TextMuted, false, 22, 68));
+        domainCard.Controls.Add(MakeLabel(_domainName, 11F, TextMain, true, 22, 91));
+        domainCard.Controls.Add(MakeLabel("Разрешённая группа администраторов", 9F, TextMuted, false, 22, 132));
+        domainCard.Controls.Add(MakeLabel(_adminGroup, 11F, TextMain, true, 22, 155));
+        domainCard.Controls.Add(MakeLabel("Проверка полномочий администратора должна быть включена до эксплуатации.", 9F, TextMuted, false, 22, 198));
+
+        var updateCard = new Panel { Dock = DockStyle.Top, Height = 190, BackColor = Surface, Padding = new Padding(22), Margin = new Padding(0, 14, 0, 0) };
+        updateCard.Controls.Add(MakeLabel("Обновление программы", 13F, TextMain, true, 22, 18));
+        updateCard.Controls.Add(MakeLabel($"Установленная версия: {GitHubUpdater.CurrentVersion}", 9.5F, TextMuted, false, 22, 52));
+        var status = MakeLabel("Проверяйте наличие новых версий RemoteSupport прямо здесь.", 9F, TextMuted, false, 22, 82);
+        status.MaximumSize = new Size(620, 0);
+        updateCard.Controls.Add(status);
+
+        var checkButton = new Button
+        {
+            Text = "Проверить обновления", Width = 190, Height = 36,
+            Location = new Point(22, 125), BackColor = Accent, ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
+            Cursor = Cursors.Hand
+        };
+        checkButton.FlatAppearance.BorderSize = 0;
+        checkButton.Click += async (_, _) =>
+        {
+            checkButton.Enabled = false;
+            status.Text = "Проверяем последнюю версию на GitHub…";
+            try
+            {
+                var updater = new GitHubUpdater();
+                var result = await updater.CheckAsync();
+                if (!result.UpdateAvailable)
+                {
+                    status.Text = $"Установлена последняя версия ({result.CurrentVersion}).";
+                    return;
+                }
+
+                var answer = MessageBox.Show(this,
+                    $"Доступна версия {result.LatestVersion}. Сейчас установлена {result.CurrentVersion}.\n\nСкачать и установить обновление сейчас? Программа закроется на время установки.",
+                    "Доступно обновление RemoteSupport", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (answer != DialogResult.Yes)
+                {
+                    status.Text = $"Доступна версия {result.LatestVersion}. Установка отложена.";
+                    return;
+                }
+
+                status.Text = "Загружаем установщик и проверяем SHA-256…";
+                var progress = new Progress<int>(value => status.Text = $"Загрузка обновления: {value}%");
+                var installerPath = await updater.DownloadAndVerifyAsync(result, progress);
+                status.Text = "Контрольная сумма подтверждена. Запускаем установку…";
+                GitHubUpdater.StartInstallerAndExit(installerPath);
+            }
+            catch (Exception ex)
+            {
+                status.Text = "Не удалось выполнить проверку или установку обновления.";
+                MessageBox.Show(this, ex.Message, "Обновление RemoteSupport", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                checkButton.Enabled = true;
+            }
+        };
+        updateCard.Controls.Add(checkButton);
+
+        panel.Controls.Add(updateCard);
+        panel.Controls.Add(domainCard);
+        SetPage("Настройки", "Параметры подключения, политики доступа и обновления", panel);
     }
 
     private Control InfoBanner(string title, string subtitle, string detail)
