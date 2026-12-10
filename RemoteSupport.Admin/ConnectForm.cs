@@ -43,6 +43,7 @@ public sealed class ConnectForm : Form
 
     private async Task ConnectAsync()
     {
+        PacketStream? pendingStream = null;
         _connectButton.Enabled = false;
         _statusLabel.Text = "Подключение...";
         try
@@ -50,20 +51,21 @@ public sealed class ConnectForm : Form
             var tcp = new TcpClient();
             await tcp.ConnectAsync(_hostBox.Text.Trim(), (int)_portBox.Value);
 
-            var stream = await PacketStream.WrapAsClientAsync(tcp, _hostBox.Text.Trim(), CancellationToken.None);
+            pendingStream = await PacketStream.WrapAsClientAsync(tcp, _hostBox.Text.Trim(), CancellationToken.None);
 
             var authRequest = new AuthRequestDto
             {
                 AdminLogin = _loginBox.Text.Trim(),
                 MachineDisplayName = Environment.MachineName,
             };
-            await stream.WriteAsync(new Packet(MessageType.AuthRequest, authRequest.ToBytes()));
+            await pendingStream.WriteAsync(new Packet(MessageType.AuthRequest, authRequest.ToBytes()));
 
-            var resultPacket = await stream.ReadAsync();
+            var resultPacket = await pendingStream.ReadAsync();
             if (resultPacket is null || resultPacket.Type != MessageType.AuthResult)
             {
                 _statusLabel.Text = "Нет ответа от клиента.";
-                stream.Dispose();
+                pendingStream.Dispose();
+                pendingStream = null;
                 return;
             }
 
@@ -71,17 +73,20 @@ public sealed class ConnectForm : Form
             if (!result.Accepted)
             {
                 _statusLabel.Text = $"Отклонено: {result.Reason}";
-                stream.Dispose();
+                pendingStream.Dispose();
+                pendingStream = null;
                 return;
             }
 
-            var sessionForm = new SessionForm(stream, _hostBox.Text.Trim());
+            var sessionForm = new SessionForm(pendingStream, _hostBox.Text.Trim());
+            pendingStream = null;
             sessionForm.FormClosed += (_, _) => Show();
             Hide();
             sessionForm.Show();
         }
         catch (Exception ex)
         {
+            pendingStream?.Dispose();
             _statusLabel.Text = $"Ошибка: {ex.Message}";
         }
         finally
