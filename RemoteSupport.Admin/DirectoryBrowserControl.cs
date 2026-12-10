@@ -56,15 +56,17 @@ public sealed class DirectoryBrowserControl : UserControl
         toolbar.Controls.Add(title);
         toolbar.Controls.Add(_refresh);
 
+        // Не задаём SplitterDistance и минимальные размеры в инициализаторе:
+        // на момент создания SplitContainer ещё имеет маленький размер по умолчанию,
+        // поэтому WinForms может выбросить InvalidOperationException.
         var split = new SplitContainer
         {
             Dock = DockStyle.Fill,
             BackColor = Bg,
-            SplitterDistance = 310,
-            SplitterWidth = 6,
-            Panel1MinSize = 220,
-            Panel2MinSize = 420
+            SplitterWidth = 6
         };
+        split.SizeChanged += (_, _) => ConfigureSplitter(split);
+        split.HandleCreated += (_, _) => ConfigureSplitter(split);
 
         var left = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding(10) };
         left.Controls.Add(new Label { Text = "СТРУКТУРА ДОМЕНА", Dock = DockStyle.Top, Height = 30, ForeColor = Muted, Font = new Font("Segoe UI", 8F, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft });
@@ -130,6 +132,25 @@ public sealed class DirectoryBrowserControl : UserControl
 
         Controls.Add(split);
         Controls.Add(toolbar);
+    }
+
+    private static void ConfigureSplitter(SplitContainer split)
+    {
+        // Keep the control valid even while the parent form is being created
+        // or temporarily resized below the preferred minimum width.
+        if (split.ClientSize.Width < 646)
+        {
+            split.Panel1MinSize = 25;
+            split.Panel2MinSize = 25;
+            split.SplitterDistance = Math.Max(25, (split.ClientSize.Width - split.SplitterWidth) / 2);
+            return;
+        }
+
+        split.Panel1MinSize = 220;
+        split.Panel2MinSize = 420;
+        var maximumDistance = split.ClientSize.Width - split.SplitterWidth - split.Panel2MinSize;
+        var desiredDistance = Math.Clamp(split.ClientSize.Width / 3, split.Panel1MinSize, maximumDistance);
+        split.SplitterDistance = desiredDistance;
     }
 
     private async Task LoadDirectoryAsync()
