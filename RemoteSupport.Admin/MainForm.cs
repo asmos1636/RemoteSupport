@@ -26,6 +26,8 @@ public sealed class MainForm : Form
     private readonly Label _connectionStatus = new() { AutoSize = true, ForeColor = TextMuted, Text = "Каталог не подключён" };
     private readonly string _domainName = "uuppo.ru";
     private readonly string _adminGroup = "RemoteSupport-Admins";
+    private readonly UpdateSettings _updateSettings = UpdateSettingsStore.Load();
+    private CancellationTokenSource? _updateCancellation;
 
     public MainForm()
     {
@@ -38,6 +40,7 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 9F);
         BuildShell();
         ShowDashboard();
+        Shown += async (_, _) => await CheckUpdatesOnStartupAsync();
     }
 
     private void BuildShell()
@@ -202,65 +205,139 @@ public sealed class MainForm : Form
         domainCard.Controls.Add(MakeLabel(_adminGroup, 11F, TextMain, true, 22, 155));
         domainCard.Controls.Add(MakeLabel("Проверка полномочий администратора должна быть включена до эксплуатации.", 9F, TextMuted, false, 22, 198));
 
-        var updateCard = new Panel { Dock = DockStyle.Top, Height = 190, BackColor = Surface, Padding = new Padding(22), Margin = new Padding(0, 14, 0, 0) };
-        updateCard.Controls.Add(MakeLabel("Обновление программы", 13F, TextMain, true, 22, 18));
-        updateCard.Controls.Add(MakeLabel($"Установленная версия: {GitHubUpdater.CurrentVersion}", 9.5F, TextMuted, false, 22, 52));
-        var status = MakeLabel("Проверяйте наличие новых версий RemoteSupport прямо здесь.", 9F, TextMuted, false, 22, 82);
-        status.MaximumSize = new Size(620, 0);
-        updateCard.Controls.Add(status);
+        var updateCard = new Panel { Dock = DockStyle.Top, Height = 330, BackColor = Surface, Padding = new Padding(22) };
+        updateCard.Controls.Add(MakeLabel("Обновление программы", 13F, TextMain, true, 22, 16));
+        updateCard.Controls.Add(MakeLabel($"Установленная версия: {GitHubUpdater.CurrentVersion}", 9.5F, TextMuted, false, 22, 48));
+        var autoCheck = new CheckBox { Text = "Автоматически проверять обновления при запуске", Checked = _updateSettings.AutomaticChecksEnabled, AutoSize = true, ForeColor = TextMain, BackColor = Surface, Location = new Point(22, 78) };
+        updateCard.Controls.Add(autoCheck);
+        updateCard.Controls.Add(MakeLabel("Интервал проверки", 9F, TextMuted, false, 22, 111));
+        var interval = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, Location = new Point(22, 134), BackColor = SurfaceAlt, ForeColor = TextMain };
+        interval.Items.AddRange(new object[] { "Каждый день", "Раз в неделю" });
+        interval.SelectedIndex = _updateSettings.CheckIntervalDays >= 7 ? 1 : 0;
+        updateCard.Controls.Add(interval);
 
-        var checkButton = new Button
-        {
-            Text = "Проверить обновления", Width = 190, Height = 36,
-            Location = new Point(22, 125), BackColor = Accent, ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
-            Cursor = Cursors.Hand
-        };
+        var status = MakeLabel("Обновления проверяются через официальный GitHub Release.", 9F, TextMuted, false, 22, 174);
+        status.MaximumSize = new Size(720, 0);
+        updateCard.Controls.Add(status);
+        var progressBar = new ProgressBar { Location = new Point(22, 202), Width = 420, Height = 14, Minimum = 0, Maximum = 100, Visible = false };
+        updateCard.Controls.Add(progressBar);
+
+        var checkButton = new Button { Text = "Проверить обновления", Width = 180, Height = 34, Location = new Point(22, 230), BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
         checkButton.FlatAppearance.BorderSize = 0;
+        updateCard.Controls.Add(checkButton);
+        var cancelButton = new Button { Text = "Отменить загрузку", Width = 145, Height = 34, Location = new Point(212, 230), BackColor = SurfaceAlt, ForeColor = TextMain, FlatStyle = FlatStyle.Flat, Enabled = false, Cursor = Cursors.Hand };
+        cancelButton.Click += (_, _) => _updateCancellation?.Cancel();
+        updateCard.Controls.Add(cancelButton);
         checkButton.Click += async (_, _) =>
         {
-            checkButton.Enabled = false;
-            status.Text = "Проверяем последнюю версию на GitHub…";
-            try
-            {
-                var updater = new GitHubUpdater();
-                var result = await updater.CheckAsync();
-                if (!result.UpdateAvailable)
-                {
-                    status.Text = $"Установлена последняя версия ({result.CurrentVersion}).";
-                    return;
-                }
-
-                var answer = MessageBox.Show(this,
-                    $"Доступна версия {result.LatestVersion}. Сейчас установлена {result.CurrentVersion}.\n\nСкачать и установить обновление сейчас? Программа закроется на время установки.",
-                    "Доступно обновление RemoteSupport", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                if (answer != DialogResult.Yes)
-                {
-                    status.Text = $"Доступна версия {result.LatestVersion}. Установка отложена.";
-                    return;
-                }
-
-                status.Text = "Загружаем установщик и проверяем SHA-256…";
-                var progress = new Progress<int>(value => status.Text = $"Загрузка обновления: {value}%");
-                var installerPath = await updater.DownloadAndVerifyAsync(result, progress);
-                status.Text = "Контрольная сумма подтверждена. Запускаем установку…";
-                GitHubUpdater.StartInstallerAndExit(installerPath);
-            }
-            catch (Exception ex)
-            {
-                status.Text = "Не удалось выполнить проверку или установку обновления.";
-                MessageBox.Show(this, ex.Message, "Обновление RemoteSupport", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            finally
-            {
-                checkButton.Enabled = true;
-            }
+            cancelButton.Enabled = true;
+            await CheckUpdatesAsync(status, progressBar, checkButton, false);
+            cancelButton.Enabled = false;
         };
-        updateCard.Controls.Add(checkButton);
+
+        var saveButton = new Button { Text = "Сохранить настройки", Width = 170, Height = 34, Location = new Point(22, 275), BackColor = SurfaceAlt, ForeColor = TextMain, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
+        saveButton.Click += (_, _) =>
+        {
+            _updateSettings.AutomaticChecksEnabled = autoCheck.Checked;
+            _updateSettings.CheckIntervalDays = interval.SelectedIndex == 1 ? 7 : 1;
+            _updateSettings.NextCheckUtc = DateTime.UtcNow.AddDays(_updateSettings.CheckIntervalDays);
+            UpdateSettingsStore.Save(_updateSettings);
+            status.Text = "Настройки обновлений сохранены.";
+        };
+        updateCard.Controls.Add(saveButton);
+
+        var backupPath = GitHubUpdater.FindLatestRollbackBackup();
+        var rollbackButton = new Button { Text = "Откатить последнюю версию", Width = 220, Height = 34, Location = new Point(210, 275), BackColor = SurfaceAlt, ForeColor = TextMain, FlatStyle = FlatStyle.Flat, Enabled = !string.IsNullOrWhiteSpace(backupPath), Cursor = Cursors.Hand };
+        rollbackButton.Click += (_, _) =>
+        {
+            if (backupPath == null || !File.Exists(backupPath)) return;
+            var answer = MessageBox.Show(this, "Восстановить резервную копию программы? Текущая версия будет закрыта, для замены файлов потребуется подтверждение UAC.", "Откат RemoteSupport", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (answer == DialogResult.Yes) GitHubUpdater.RestoreBackupAndExit(backupPath);
+        };
+        updateCard.Controls.Add(rollbackButton);
 
         panel.Controls.Add(updateCard);
         panel.Controls.Add(domainCard);
         SetPage("Настройки", "Параметры подключения, политики доступа и обновления", panel);
+    }
+
+    private async Task CheckUpdatesOnStartupAsync()
+    {
+        if (!_updateSettings.AutomaticChecksEnabled) return;
+        var now = DateTime.UtcNow;
+        if (_updateSettings.RemindAfterUtc is DateTime remind && remind > now) return;
+        if (_updateSettings.NextCheckUtc is DateTime next && next > now) return;
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (!IsDisposed && Visible)
+            await CheckUpdatesAsync(null, null, null, true);
+    }
+
+    private async Task CheckUpdatesAsync(Label? status, ProgressBar? progressBar, Button? checkButton, bool automatic)
+    {
+        if (_updateCancellation != null) return;
+        _updateCancellation = new CancellationTokenSource();
+        if (checkButton != null) checkButton.Enabled = false;
+        if (status != null) status.Text = "Проверяем последнюю версию на GitHub…";
+        try
+        {
+            var updater = new GitHubUpdater();
+            var result = await updater.CheckAsync(_updateCancellation.Token);
+            _updateSettings.NextCheckUtc = DateTime.UtcNow.AddDays(Math.Max(1, _updateSettings.CheckIntervalDays));
+            UpdateSettingsStore.Save(_updateSettings);
+            if (!result.UpdateAvailable)
+            {
+                if (status != null) status.Text = $"Установлена последняя версия ({result.CurrentVersion}).";
+                return;
+            }
+
+            var prompt = MessageBox.Show(this,
+                $"Доступна версия {result.LatestVersion}. Сейчас установлена {result.CurrentVersion}.\n\nДа — установить сейчас.\nНет — напомнить завтра.\nОтмена — закрыть это уведомление.",
+                "Доступно обновление RemoteSupport", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            if (prompt == DialogResult.No)
+            {
+                _updateSettings.RemindAfterUtc = DateTime.UtcNow.AddDays(1);
+                UpdateSettingsStore.Save(_updateSettings);
+                if (status != null) status.Text = $"Установка версии {result.LatestVersion} отложена до завтра.";
+                return;
+            }
+            if (prompt != DialogResult.Yes)
+            {
+                if (status != null) status.Text = $"Доступна версия {result.LatestVersion}.";
+                return;
+            }
+
+            if (status != null) status.Text = "Загружаем установщик…";
+            if (progressBar != null) { progressBar.Value = 0; progressBar.Visible = true; }
+            var progress = new Progress<int>(value =>
+            {
+                if (progressBar != null) progressBar.Value = Math.Clamp(value, 0, 100);
+                if (status != null) status.Text = $"Загрузка обновления: {value}%";
+            });
+            var installerPath = await updater.DownloadAndVerifyAsync(result, progress, _updateCancellation.Token);
+            if (status != null) status.Text = "SHA-256 подтверждён. Создаём резервную копию…";
+            var backup = GitHubUpdater.CreateRollbackBackup();
+            _updateSettings.LastBackupPath = backup;
+            _updateSettings.RemindAfterUtc = null;
+            UpdateSettingsStore.Save(_updateSettings);
+            if (status != null) status.Text = "Резервная копия создана. Запускаем установщик…";
+            GitHubUpdater.StartInstallerAndExit(installerPath);
+        }
+        catch (OperationCanceledException)
+        {
+            if (status != null) status.Text = "Загрузка обновления отменена.";
+        }
+        catch (Exception ex)
+        {
+            if (status != null) status.Text = "Не удалось выполнить проверку или установку обновления.";
+            MessageBox.Show(this, ex.Message, "Обновление RemoteSupport", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _updateCancellation.Dispose();
+            _updateCancellation = null;
+            if (checkButton != null && !checkButton.IsDisposed) checkButton.Enabled = true;
+            if (progressBar != null && !progressBar.IsDisposed) progressBar.Visible = false;
+        }
     }
 
     private Control InfoBanner(string title, string subtitle, string detail)
