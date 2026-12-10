@@ -189,16 +189,41 @@ public sealed class SessionForm : Form
     private void UpdateScreen(byte[] jpegBytes)
     {
         if (IsDisposed) return;
-        using var ms = new MemoryStream(jpegBytes);
-        var img = Image.FromStream(ms);
-        _remoteScreenSize = img.Size;
-
-        Invoke(() =>
+        // Decode and detach the frame from its source stream before handing it to
+        // the UI thread. Keeping Image.FromStream's stream alive caused unstable
+        // frame replacement and unnecessary resource retention during long sessions.
+        Bitmap frame;
+        using (var ms = new MemoryStream(jpegBytes, writable: false))
+        using (var decoded = Image.FromStream(ms, useEmbeddedColorManagement: false, validateImageData: true))
         {
-            var old = _screenBox.Image;
-            _screenBox.Image = img;
-            old?.Dispose();
-        });
+            frame = new Bitmap(decoded);
+        }
+        _remoteScreenSize = frame.Size;
+
+        if (!IsHandleCreated || IsDisposed)
+        {
+            frame.Dispose();
+            return;
+        }
+
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || _screenBox.IsDisposed)
+                {
+                    frame.Dispose();
+                    return;
+                }
+                var old = _screenBox.Image;
+                _screenBox.Image = frame;
+                old?.Dispose();
+            });
+        }
+        catch (InvalidOperationException)
+        {
+            frame.Dispose();
+        }
     }
 
     private void AppendChat(string line)
