@@ -1,27 +1,84 @@
+using System.DirectoryServices.AccountManagement;
+using System.Security.Principal;
+
 namespace RemoteSupport.Client;
 
 /// <summary>
-/// Проверка прав администратора на подключение. В реальном развёртывании
-/// здесь используется System.DirectoryServices.AccountManagement:
-///
-///   using var ctx = new PrincipalContext(ContextType.Domain);
-///   using var group = GroupPrincipal.FindByIdentity(ctx, allowedGroupName);
-///   return group?.Members.Any(m => m.SamAccountName == adminLogin) == true;
-///
-/// плюс проверку, что соединение реально пришло по Kerberos/NTLM-токену
-/// (например, через подписанный AuthRequest), а не просто строку с логином —
-/// иначе это не аутентификация, а просто надпись. Здесь — заглушка с комментарием,
-/// чтобы проект компилировался без реального домена под рукой.
+/// Checks whether the claimed domain account belongs to the configured AD group.
+/// IMPORTANT: this is an authorization lookup only. The current wire protocol
+/// carries a claimed login string; it does not cryptographically bind that string
+/// to the TLS peer. Do not treat this check alone as production authentication.
 /// </summary>
 internal static class DomainAuthorizer
 {
     public static bool IsMemberOfAllowedGroup(string adminLogin, string allowedGroup)
     {
-        // TODO: заменить на реальную проверку через AccountManagement + подпись токена Kerberos.
-        // Временная проверка на этапе разработки: разрешаем всё, но ЛОГИРУЕМ явно,
-        // чтобы это не осталось незамеченным при переходе в прод.
-        System.Diagnostics.Debug.WriteLine(
-            $"[DEV STUB] DomainAuthorizer.IsMemberOfAllowedGroup({adminLogin}, {allowedGroup}) -> true (заглушка, требует реализации для прод)");
-        return true;
+        if (string.IsNullOrWhiteSpace(adminLogin) || string.IsNullOrWhiteSpace(allowedGroup))
+            return false;
+
+        try
+        {
+            var (domain, userName) = ParseAccount(adminLogin);
+            if (string.IsNullOrWhiteSpace(userName))
+                return false;
+
+            using var context = string.IsNullOrWhiteSpace(domain)
+                ? new PrincipalContext(ContextType.Domain)
+                : new PrincipalContext(ContextType.Domain, domain);
+
+            using var group = GroupPrincipal.FindByIdentity(context, IdentityType.SamAccountName, ExtractGroupName(allowedGroup))
+                ?? GroupPrincipal.FindByIdentity(context, IdentityType.Name, ExtractGroupName(allowedGroup));
+            if (group is null || !group.Enabled.GetValueOrDefault(true))
+                return false;
+
+            using var user = UserPrincipal.FindByIdentity(context, IdentityType.SamAccountName, userName);
+            if (user is null || !user.Enabled.GetValueOrDefault(false))
+                return false;
+
+            // GetMembers(true) resolves nested group membership.
+            return group.GetMembers(recursive: true).Any(member =>
+                member.Sid is not null && user.Sid is not null && member.Sid.Equals(user.Sid));
+        }
+        catch (PrincipalServerDownException)
+        {
+            return false; // fail closed if a domain controller cannot be reached
+        }
+        catch (PrincipalOperationException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return false;
+        }
+    }
+
+    private static (string? Domain, string UserName) ParseAccount(string login)
+    {
+        var value = login.Trim();
+        if (value.Contains('\\'))
+        {
+            var parts = value.Split('\\', 2);
+            return (parts[0], parts[1]);
+        }
+
+        if (value.Contains('@'))
+        {
+            var parts = value.Split('@', 2);
+            return (parts[1], parts[0]);
+        }
+
+        return (null, value);
+    }
+
+    private static string ExtractGroupName(string group)
+    {
+        var value = group.Trim();
+        var slash = value.LastIndexOf('\\');
+        return slash >= 0 ? value[(slash + 1)..] : value;
     }
 }
