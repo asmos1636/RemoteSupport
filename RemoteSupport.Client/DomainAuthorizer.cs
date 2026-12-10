@@ -28,7 +28,8 @@ internal static class DomainAuthorizer
 
             using var group = GroupPrincipal.FindByIdentity(context, IdentityType.SamAccountName, ExtractGroupName(allowedGroup))
                 ?? GroupPrincipal.FindByIdentity(context, IdentityType.Name, ExtractGroupName(allowedGroup));
-            if (group is null || !group.Enabled.GetValueOrDefault(true))
+            // Active Directory groups do not expose an Enabled property.
+            if (group is null)
                 return false;
 
             using var user = UserPrincipal.FindByIdentity(context, IdentityType.SamAccountName, userName);
