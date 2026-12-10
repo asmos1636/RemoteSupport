@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+ <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -9,7 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\RemoteSupport.Shared\RemoteSupport.Shared.csproj" />
+    <ProjectReference Include="..\\RemoteSupport.Shared\\RemoteSupport.Shared.csproj" />
+    <PackageReference Include="System.DirectoryServices.Protocols" Version="8.0.1" />
   </ItemGroup>
 
 </Project>
