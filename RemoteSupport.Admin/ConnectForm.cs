@@ -11,8 +11,9 @@ public sealed class ConnectForm : Form
     private readonly Button _connectButton = new() { Text = "Подключиться", Width = 120, Height = 32 };
     private readonly Label _statusLabel = new() { AutoSize = true, ForeColor = Color.DarkRed };
 
-    public ConnectForm()
+    public ConnectForm(string? initialHost = null)
     {
+        _hostBox.Text = initialHost ?? string.Empty;
         Text = "Remote Support — Admin Console";
         ClientSize = new Size(360, 230);
         FormBorderStyle = FormBorderStyle.FixedDialog;
