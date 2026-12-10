@@ -7,6 +7,7 @@ namespace RemoteSupport.Client;
 public sealed class SessionInfoEventArgs : EventArgs
 {
     public string AdminLogin { get; init; } = "";
+    public string AdminMachine { get; init; } = "";
     public string RemoteAddress { get; init; } = "";
 }
 
@@ -157,7 +158,7 @@ public sealed class ClientListener
             };
             SessionLogger.Append(logEntry);
 
-            SessionStarted?.Invoke(this, new SessionInfoEventArgs { AdminLogin = auth.AdminLogin, RemoteAddress = remoteAddress });
+            SessionStarted?.Invoke(this, new SessionInfoEventArgs { AdminLogin = auth.AdminLogin, AdminMachine = auth.MachineDisplayName, RemoteAddress = remoteAddress });
 
             await RunSessionLoopAsync(stream, ct);
 
