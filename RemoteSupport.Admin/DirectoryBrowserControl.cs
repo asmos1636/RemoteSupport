@@ -79,6 +79,12 @@ public sealed class DirectoryBrowserControl : UserControl
         _tree.Font = new Font("Segoe UI", 9F);
         _tree.HideSelection = false;
         _tree.AfterSelect += (_, e) => ShowNodeComputers(e.Node);
+        _tree.NodeMouseDoubleClick += (_, e) =>
+        {
+            if (e.Node.Tag is not AdComputer computer || _connectToComputer == null) return;
+            var host = string.IsNullOrWhiteSpace(computer.DnsHostName) ? computer.Name : computer.DnsHostName;
+            _connectToComputer(host);
+        };
         left.Controls.Add(_tree);
         split.Panel1.Controls.Add(left);
 
