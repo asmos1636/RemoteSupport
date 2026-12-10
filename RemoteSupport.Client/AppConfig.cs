@@ -16,7 +16,7 @@ public sealed class AppConfig
     /// отдельного одобрения ИТ (например "DOMAIN\\IT-Support"). Проверяется
     /// через System.DirectoryServices.AccountManagement на стороне клиента.
     /// </summary>
-    public string AllowedAdminGroup { get; set; } = "DOMAIN\\IT-Support";
+    public string AllowedAdminGroup { get; set; } = "uuppo.ru\\RemoteSupport-Admins";
 
     /// <summary>
     /// Если true — пользователь должен нажать "Разрешить" в диалоге перед
