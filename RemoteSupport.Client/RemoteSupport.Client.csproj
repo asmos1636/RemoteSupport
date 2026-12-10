@@ -14,4 +14,8 @@
     <ProjectReference Include="..\RemoteSupport.Shared\RemoteSupport.Shared.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="System.DirectoryServices.AccountManagement" Version="8.0.1" />
+  </ItemGroup>
+
 </Project>
