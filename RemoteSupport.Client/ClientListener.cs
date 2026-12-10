@@ -117,11 +117,12 @@ public sealed class ClientListener
             var auth = AuthRequestDto.FromBytes(authPacket.Payload);
             adminLogin = auth.AdminLogin;
 
-            bool isAuthorized = DomainAuthorizer.IsMemberOfAllowedGroup(auth.AdminLogin, _config.AllowedAdminGroup);
-            if (!isAuthorized)
+            var authorizationFailure = DomainAuthorizer.GetAuthorizationFailureReason(auth.AdminLogin, _config.AllowedAdminGroup);
+            if (authorizationFailure is not null)
             {
+                WriteDiagnostic("Authorization rejected for '" + auth.AdminLogin + "' from " + remoteAddress + ": " + authorizationFailure);
                 await stream.WriteAsync(new Packet(MessageType.AuthResult,
-                    new AuthResultDto { Accepted = false, Reason = "Админ не состоит в группе доступа" }.ToBytes()), ct);
+                    new AuthResultDto { Accepted = false, Reason = authorizationFailure }.ToBytes()), ct);
                 tcp.Close();
                 return;
             }
