@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -95,6 +96,64 @@ public sealed class GitHubUpdater
         }
 
         return installerPath;
+    }
+
+    public static string CreateRollbackBackup()
+    {
+        var backupDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RemoteSupport", "Backups");
+        Directory.CreateDirectory(backupDirectory);
+        var backupPath = Path.Combine(backupDirectory,
+            $"Admin-{DateTime.UtcNow:yyyyMMdd-HHmmss}.zip");
+        ZipFile.CreateFromDirectory(AppContext.BaseDirectory, backupPath,
+            CompressionLevel.Optimal, includeBaseDirectory: false);
+        return backupPath;
+    }
+
+    public static string? FindLatestRollbackBackup()
+    {
+        var directory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RemoteSupport", "Backups");
+        if (!Directory.Exists(directory)) return null;
+        return Directory.GetFiles(directory, "Admin-*.zip")
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+    }
+
+    public static void RestoreBackupAndExit(string backupPath)
+    {
+        if (!File.Exists(backupPath))
+            throw new FileNotFoundException("Резервная копия не найдена.", backupPath);
+
+        var scriptPath = Path.Combine(Path.GetTempPath(), $"RemoteSupport-Rollback-{Guid.NewGuid():N}.ps1");
+        var script = @"
+param([int]$ProcessId, [string]$Backup, [string]$Target, [string]$Exe)
+$ErrorActionPreference = 'Stop'
+try {
+  Wait-Process -Id $ProcessId -ErrorAction SilentlyContinue
+  $stage = Join-Path $env:TEMP ('RemoteSupport-Restore-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  Expand-Archive -LiteralPath $Backup -DestinationPath $stage -Force
+  & robocopy $stage $Target /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS
+  if ($LASTEXITCODE -ge 8) { throw 'Не удалось восстановить файлы программы.' }
+  Remove-Item $stage -Recurse -Force
+  Start-Process -FilePath $Exe
+} catch {
+  Add-Type -AssemblyName PresentationFramework
+  [System.Windows.MessageBox]::Show($_.Exception.Message, 'RemoteSupport — откат', 'OK', 'Error') | Out-Null
+}
+";
+        File.WriteAllText(scriptPath, script, Encoding.UTF8);
+        var start = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -ProcessId {Environment.ProcessId} -Backup \"{backupPath}\" -Target \"{AppContext.BaseDirectory}\" -Exe \"{Path.Combine(AppContext.BaseDirectory, "RemoteSupport.Admin.exe")}\"",
+            UseShellExecute = true,
+            Verb = "runas"
+        };
+        Process.Start(start);
+        Application.Exit();
     }
 
     public static void StartInstallerAndExit(string installerPath)
