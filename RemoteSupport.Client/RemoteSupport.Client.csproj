@@ -6,7 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- Запуск без консольного окна и без значка "запущено от имени" -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
