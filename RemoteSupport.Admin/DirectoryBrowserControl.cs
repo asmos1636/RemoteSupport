@@ -28,10 +28,12 @@ public sealed class DirectoryBrowserControl : UserControl
     private readonly BindingSource _binding = new();
     private AdDirectorySnapshot? _snapshot;
     private bool _loading;
+    private readonly Action<string>? _connectToComputer;
 
-    public DirectoryBrowserControl(string domain)
+    public DirectoryBrowserControl(string domain, Action<string>? connectToComputer = null)
     {
         _domain = domain;
+        _connectToComputer = connectToComputer;
         BackColor = Bg;
         Dock = DockStyle.Fill;
         BuildUi();
@@ -110,6 +112,16 @@ public sealed class DirectoryBrowserControl : UserControl
         _grid.MultiSelect = false;
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _grid.DataSource = _binding;
+        _grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || _connectToComputer == null) return;
+            var row = _grid.Rows[e.RowIndex];
+            var host = Convert.ToString(row.Cells[nameof(AdComputer.DnsHostName)].Value);
+            if (string.IsNullOrWhiteSpace(host))
+                host = Convert.ToString(row.Cells[nameof(AdComputer.Name)].Value);
+            if (!string.IsNullOrWhiteSpace(host))
+                _connectToComputer(host.Trim());
+        };
 
         _table.Columns.Add("Name", typeof(string));
         _table.Columns.Add("DnsHostName", typeof(string));
@@ -268,7 +280,7 @@ public sealed class DirectoryBrowserControl : UserControl
                 item.LastLogonUtc?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "Нет данных");
         }
         ApplyFilter();
-        _status.Text = $"Выбрано: {node.Text} · компьютеров в узле: {_table.Rows.Count:N0} · статус агента не определяется через AD";
+        _status.Text = $"Выбрано: {node.Text} · компьютеров: {_table.Rows.Count:N0} · двойной щелчок по ПК — подключиться";
     }
 
     private void ApplyFilter()
