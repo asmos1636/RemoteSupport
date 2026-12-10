@@ -12,6 +12,7 @@ public sealed class SessionForm : Form
     private Size _remoteScreenSize = new(1920, 1080); // уточняется первым полученным кадром
     private readonly SplitContainer _split;
     private bool _receiveStarted;
+    private bool _remoteInputActive;
 
     public SessionForm(PacketStream stream, string hostLabel)
     {
@@ -27,9 +28,9 @@ public sealed class SessionForm : Form
         _screenBox.MouseDown += ScreenBox_MouseDown;
         _screenBox.MouseUp += ScreenBox_MouseUp;
         _screenBox.MouseWheel += ScreenBox_MouseWheel;
-        _screenBox.KeyDown += (_, e) => SendKey((ushort)e.KeyCode, true);
-        _screenBox.KeyUp += (_, e) => SendKey((ushort)e.KeyCode, false);
-        _screenBox.TabStop = true;
+        KeyPreview = true;
+        KeyDown += (sender, e) => { if (_remoteInputActive) { SendKey((ushort)e.KeyCode, true); e.Handled = true; } };
+        KeyUp += (sender, e) => { if (_remoteInputActive) { SendKey((ushort)e.KeyCode, false); e.Handled = true; } };
 
         var sidePanel = BuildSidePanel();
 
@@ -82,6 +83,7 @@ public sealed class SessionForm : Form
         var chatGroup = new GroupBox { Text = "Чат с пользователем", Dock = DockStyle.Fill };
         var chatLog = new TextBox { Name = "chatLog", Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
         var chatInput = new TextBox { Name = "chatInput", Dock = DockStyle.Bottom };
+        chatInput.MouseDown += (sender, e) => _remoteInputActive = false;
         chatInput.KeyDown += async (_, e) =>
         {
             if (e.KeyCode == Keys.Enter && chatInput.Text.Length > 0)
@@ -104,8 +106,9 @@ public sealed class SessionForm : Form
     private Button MakeSystemButton(string label, SystemCommandType command, bool confirm = false)
     {
         var btn = new Button { Text = label, Width = 260, Height = 32 };
-        btn.Click += async (_, _) =>
+        btn.Click += async (sender, e) =>
         {
+            _remoteInputActive = false;
             if (confirm && MessageBox.Show($"Подтвердите: {label}?", "Подтверждение",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 return;
@@ -123,6 +126,8 @@ public sealed class SessionForm : Form
 
     private async void ScreenBox_MouseDown(object? sender, MouseEventArgs e)
     {
+        _remoteInputActive = true;
+        Focus();
         var action = e.Button switch
         {
             MouseButtons.Left => MouseButtonAction.LeftDown,
@@ -162,10 +167,21 @@ public sealed class SessionForm : Form
 
     private (int nx, int ny) ToNormalized(Point location)
     {
-        if (_screenBox.Width == 0 || _screenBox.Height == 0) return (0, 0);
-        double rx = Math.Clamp((double)location.X / _screenBox.Width, 0, 1);
-        double ry = Math.Clamp((double)location.Y / _screenBox.Height, 0, 1);
-        return ((int)(rx * 65535), (int)(ry * 65535));
+        if (_screenBox.ClientSize.Width <= 0 || _screenBox.ClientSize.Height <= 0 ||
+            _remoteScreenSize.Width <= 0 || _remoteScreenSize.Height <= 0)
+            return (0, 0);
+
+        // Account for the black bars created by PictureBox.Zoom.
+        double scale = Math.Min(
+            (double)_screenBox.ClientSize.Width / _remoteScreenSize.Width,
+            (double)_screenBox.ClientSize.Height / _remoteScreenSize.Height);
+        double displayedWidth = _remoteScreenSize.Width * scale;
+        double displayedHeight = _remoteScreenSize.Height * scale;
+        double offsetX = (_screenBox.ClientSize.Width - displayedWidth) / 2.0;
+        double offsetY = (_screenBox.ClientSize.Height - displayedHeight) / 2.0;
+        double rx = Math.Clamp((location.X - offsetX) / displayedWidth, 0, 1);
+        double ry = Math.Clamp((location.Y - offsetY) / displayedHeight, 0, 1);
+        return ((int)Math.Round(rx * 65535), (int)Math.Round(ry * 65535));
     }
 
     private static byte[] Concat(byte[] a, byte[] b)
